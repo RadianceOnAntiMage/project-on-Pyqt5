@@ -1,0 +1,379 @@
+import sys
+import sqlite3
+import csv
+
+from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, \
+    QLineEdit, QMessageBox, QTableWidget, QAbstractItemView, QHeaderView, QTableWidgetItem, QFileDialog, QComboBox, \
+    QRadioButton, QDialogButtonBox, QDialog
+import pandas as pd
+
+
+class ParameterSelectionDialog(QDialog):  # диалоговое окно для рассылки
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Выбор параметра")
+        self.setGeometry(350, 250, 200, 100)
+        self.layout = QVBoxLayout()
+
+        self.phone_radio = QRadioButton("Телефон")
+        self.telegram_radio = QRadioButton("Telegram ID")
+
+        self.button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+
+        self.layout.addWidget(self.phone_radio)
+        self.layout.addWidget(self.telegram_radio)
+        self.layout.addWidget(self.button_box)
+
+        self.setLayout(self.layout)
+
+
+class ContactsApp(QMainWindow):  # основная программа
+    def __init__(self):
+        super().__init__()
+
+        self.setWindowTitle("ContactsApp")
+        self.setGeometry(100, 100, 700, 600)
+
+        self.init_ui()
+        self.init_database()
+        self.selected_contact_id = None
+
+    def closeEvent(self, event):
+        reply = QMessageBox.question(self, 'Подтверждение закрытия',
+                                     'Вы уверены, что хотите закрыть программу?',
+                                     QMessageBox.Yes, QMessageBox.No)
+
+        if reply == QMessageBox.Yes:
+            event.accept()
+        else:
+            event.ignore()
+
+    def init_ui(self):
+        self.central_widget = QWidget(self)
+        self.setCentralWidget(self.central_widget)
+
+        self.name_label = QLabel("Имя:")
+        self.name_input = QLineEdit()
+
+        self.phone_label = QLabel("Телефон:")
+        self.phone_input = QLineEdit()
+
+        self.notes_label = QLabel("Заметки:")
+        self.notes_input = QLineEdit()
+
+        self.telegram_id_label = QLabel("Telegram ID:")
+        self.telegram_id_input = QLineEdit()
+
+        self.search_label = QLabel("Поиск:")
+        self.search_input = QLineEdit()
+        self.search_button = QPushButton("Искать")
+        self.clear_button = QPushButton("Очистить")
+
+        self.import_button = QPushButton("Импортировать из файла")
+        self.export_button = QPushButton("Экспортировать в файл")
+        self.send_button = QPushButton("Рассылка")
+
+        self.add_button = QPushButton("Добавить контакт")
+        self.edit_button = QPushButton("Редактировать контакт")
+        self.delete_button = QPushButton("Удалить контакт")
+        self.clear_all_button = QPushButton("Удалить все контакты")
+
+        self.add_button.setStyleSheet("background-color: green; color: white;")
+        self.edit_button.setStyleSheet("background-color: blue; color: white;")
+        self.delete_button.setStyleSheet("background-color: red; color: white;")
+        self.search_button.setStyleSheet("background-color: yellow; color: black;")
+        self.clear_button.setStyleSheet("background-color: orange; color: white;")
+        self.import_button.setStyleSheet("background-color: gray; color: white;")
+        self.export_button.setStyleSheet("background-color: gray; color: white;")
+        self.clear_all_button.setStyleSheet("background-color: #800000; color: white;")
+        self.send_button.setStyleSheet("background-color: gray; color: white;")
+
+        self.contacts_table = QTableWidget()
+        self.contacts_table.itemClicked.connect(self.load_contact_details)
+
+        input_layout = QHBoxLayout()
+        input_layout.addWidget(self.search_label)
+        input_layout.addWidget(self.search_input)
+        input_layout.addWidget(self.search_button)
+        input_layout.addWidget(self.clear_button)
+
+        file_layout = QHBoxLayout()
+        file_layout.addWidget(self.import_button)
+        file_layout.addWidget(self.export_button)
+        file_layout.addWidget(self.send_button)
+
+        button_layout = QHBoxLayout()
+        button_layout.addWidget(self.add_button)
+        button_layout.addWidget(self.edit_button)
+        button_layout.addWidget(self.delete_button)
+        button_layout.addWidget(self.clear_all_button)
+
+        self.layout = QVBoxLayout()
+        self.layout.addWidget(self.name_label)
+        self.layout.addWidget(self.name_input)
+        self.layout.addWidget(self.phone_label)
+        self.layout.addWidget(self.phone_input)
+        self.layout.addWidget(self.notes_label)
+        self.layout.addWidget(self.notes_input)
+        self.layout.addWidget(self.telegram_id_label)
+        self.layout.addWidget(self.telegram_id_input)
+
+        self.layout.addLayout(input_layout)
+        self.layout.addLayout(file_layout)
+        self.layout.addLayout(button_layout)
+        self.layout.addWidget(self.contacts_table)
+
+        self.central_widget.setLayout(self.layout)
+
+        self.add_button.clicked.connect(self.add_contact)
+        self.edit_button.clicked.connect(self.edit_contact)
+        self.delete_button.clicked.connect(self.delete_contact)
+        self.search_button.clicked.connect(self.search_contacts)
+        self.clear_button.clicked.connect(self.clear_inputs)
+        self.import_button.clicked.connect(self.import_contacts)
+        self.export_button.clicked.connect(self.export_contacts)
+        self.clear_all_button.clicked.connect(self.clear_all_contacts)
+        self.send_button.clicked.connect(self.show_parameter_selection_dialog)
+
+        self.contacts_table.setColumnCount(4)
+        self.contacts_table.setHorizontalHeaderLabels(['Имя', 'Телефон', 'Заметки', 'Telegram ID'])
+        self.contacts_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.contacts_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.contacts_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.contacts_table.itemSelectionChanged.connect(self.load_contact_details)
+
+    def init_database(self):  # открытие базы данных ( или ее создание если ее нет)
+        self.conn = sqlite3.connect("contacts.db")
+        self.cursor = self.conn.cursor()
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS contacts (
+                id INTEGER PRIMARY KEY,
+                name TEXT,
+                phone TEXT,
+                notes TEXT,
+                telegram_id TEXT
+            )
+        ''')
+        self.conn.commit()
+        self.load_contacts()
+
+    def load_contacts(self):  # загружает контакты из базы данных и отображает их в таблице
+        self.contacts_table.setRowCount(0)
+        self.cursor.execute('SELECT * FROM contacts')
+        contacts = self.cursor.fetchall()
+        for row, contact in enumerate(contacts):
+            self.contacts_table.insertRow(row)
+            self.contacts_table.setItem(row, 0, QTableWidgetItem(contact[1]))
+            self.contacts_table.setItem(row, 1, QTableWidgetItem(contact[2]))
+            self.contacts_table.setItem(row, 2, QTableWidgetItem(contact[3]))
+            self.contacts_table.setItem(row, 3, QTableWidgetItem(contact[4]))
+
+    def load_contact_details(self):  # отображает имя и номер телефона при выборе
+        selected_rows = self.contacts_table.selectedItems()
+        if selected_rows:
+            name = selected_rows[0].text()
+            phone = selected_rows[1].text()
+            notes = selected_rows[2].text()
+            telegram_id = selected_rows[3].text()
+            self.name_input.setText(name)
+            self.phone_input.setText(phone)
+            self.notes_input.setText(notes)
+            self.telegram_id_input.setText(telegram_id)
+            self.selected_contact_id = self.get_contact_id(name, phone)
+
+    def get_contact_id(self, name, phone):  # получение id контакта
+        self.cursor.execute('SELECT id FROM contacts WHERE name=? AND phone=?', (name, phone))
+        contact = self.cursor.fetchone()
+        if contact:
+            return contact[0]
+        return None
+
+    def add_contact(self):  # добавление контакта
+        name = self.name_input.text()
+        phone = self.phone_input.text()
+        notes = self.notes_input.text()
+        telegram_id = self.telegram_id_input.text()
+        if not name or not phone:
+            self.show_error_message("Ошибка", "Имя и номер телефона не могут быть пустыми.")
+            return
+        self.cursor.execute('INSERT INTO contacts (name, phone, notes, telegram_id) VALUES (?, ?, ?, ?)',
+                            (name, phone, notes, telegram_id))
+        self.conn.commit()
+        self.name_input.clear()
+        self.phone_input.clear()
+        self.notes_input.clear()
+        self.telegram_id_input.clear()
+        self.load_contacts()
+
+    def edit_contact(self):  # изменение контакта
+        if self.selected_contact_id is not None:
+            name = self.name_input.text()
+            phone = self.phone_input.text()
+            notes = self.notes_input.text()
+            telegram_id = self.telegram_id_input.text()
+            if not name or not phone:
+                self.show_error_message("Ошибка", "Имя и номер телефона не могут быть пустыми.")
+                return
+            self.cursor.execute('UPDATE contacts SET name=?, phone=?, notes=?, telegram_id=? WHERE id=?',
+                                (name, phone, notes, telegram_id, self.selected_contact_id))
+            self.conn.commit()
+            self.name_input.clear()
+            self.phone_input.clear()
+            self.notes_input.clear()
+            self.telegram_id_input.clear()
+            self.load_contacts()
+        else:
+            self.show_error_message("Ошибка", "Выберите контакт для редактирования.")
+
+    def delete_contact(self):  # удаление контакта
+        if self.selected_contact_id is not None:
+            confirmation = QMessageBox.question(self, "Подтверждение удаления",
+                                                "Вы действительно уверены, что хотите удалить этот контакт?",
+                                                QMessageBox.Yes, QMessageBox.No)
+
+            if confirmation == QMessageBox.Yes:
+                self.cursor.execute('DELETE FROM contacts WHERE id=?', (self.selected_contact_id,))
+                self.conn.commit()
+                self.name_input.clear()
+                self.phone_input.clear()
+                self.notes_input.clear()
+                self.telegram_id_input.clear()
+                self.selected_contact_id = None
+                self.load_contacts()
+        else:
+            self.show_error_message("Ошибка", "Выберите контакт для удаления.")
+
+    def search_contacts(self):  # поиск по контактам
+        search_query = self.search_input.text().strip().lower()
+        if not search_query:
+            self.show_error_message("Ошибка", "Поле 'Поиск' не должно быть пустым.")
+            return
+        self.contacts_table.setRowCount(0)
+        self.cursor.execute('SELECT * FROM contacts')
+        contacts = self.cursor.fetchall()
+        row = 0
+        for contact in contacts:
+            if search_query in contact[1].lower() or search_query in contact[2].lower() or \
+                    search_query in contact[3].lower() or search_query in contact[4].lower():
+                self.contacts_table.insertRow(row)
+                self.contacts_table.setItem(row, 0, QTableWidgetItem(contact[1]))
+                self.contacts_table.setItem(row, 1, QTableWidgetItem(contact[2]))
+                self.contacts_table.setItem(row, 2, QTableWidgetItem(contact[3]))
+                self.contacts_table.setItem(row, 3, QTableWidgetItem(contact[4]))
+                row += 1
+
+        self.search_input.clear()
+
+    def clear_inputs(self):  # очистить поля ввода
+        name = self.name_input.text().strip()
+        phone = self.phone_input.text().strip()
+        search = self.search_input.text().strip()
+        notes = self.notes_input.text().strip()
+        telegramm_id = self.telegram_id_input.text().strip()
+        if not name and not phone and not search and not notes and not telegramm_id:
+            self.show_error_message("Ошибка", "Невозможно очистить пустые строки.")
+            return
+        self.name_input.clear()
+        self.phone_input.clear()
+        self.search_input.clear()
+        self.notes_input.clear()
+        self.telegram_id_input.clear()
+        self.selected_contact_id = None
+
+    def import_contacts(self):  # импорт контактов из файла формата '.csv'
+        options = QFileDialog.Options()
+        file_name, _ = QFileDialog.getOpenFileName(self, "Импорт контактов", "", "CSV Files (*.csv);;All Files (*)",
+                                                   options=options)
+        if file_name:
+            try:
+                df = pd.read_csv(file_name)
+                if all(col in df.columns for col in ['Имя', 'Телефон', 'Заметки', 'Telegram ID']):
+                    for index, row in df.iterrows():
+                        name = row['Имя']
+                        phone = row['Телефон']
+                        notes = row['Заметки']
+                        telegram_id = row['Telegram ID']
+                        self.cursor.execute(
+                            'INSERT INTO contacts (name, phone, notes, telegram_id) VALUES (?, ?, ?, ?)',
+                            (name, phone, notes, telegram_id))
+                    self.conn.commit()
+                    self.load_contacts()
+                else:
+                    self.show_error_message("Ошибка",
+                                            "Неправильный формат CSV-файла. Пожалуйста, убедитесь, что файл содержит"
+                                            " правильный заголовок: 'Имя', 'Телефон', 'Заметки', 'Telegram ID'.")
+            except Exception as e:
+                self.show_error_message("Ошибка", str(e))
+
+    def export_contacts(self):  # экспорт контактов в файл форматом '.csv'
+        options = QFileDialog.Options()
+        file_name, _ = QFileDialog.getSaveFileName(self, "Экспорт контактов", "", "CSV Files (*.csv);;All Files (*)",
+                                                   options=options)
+        if file_name:
+            try:
+                self.cursor.execute('SELECT name, phone, notes, telegram_id FROM contacts')
+                contacts = self.cursor.fetchall()
+                df = pd.DataFrame(contacts, columns=['Имя', 'Телефон', 'Заметки', 'Telegram ID'])
+                df.to_csv(file_name, index=False, encoding='utf-8')
+            except Exception as e:
+                self.show_error_message("Ошибка", str(e))
+
+    def clear_all_contacts(self):
+        confirmation = QMessageBox.warning(self, "Подтверждение удаления",
+                                           "Вы уверены, что хотите удалить все контакты? Это действие необратимо!",
+                                           QMessageBox.Yes, QMessageBox.No)
+
+        if confirmation == QMessageBox.Yes:
+            self.cursor.execute('DELETE FROM contacts')
+            self.conn.commit()
+            self.load_contacts()
+
+    def show_parameter_selection_dialog(self):  # открывает диалоговое окно для выбора параметра
+        dialog = ParameterSelectionDialog(self)
+        result = dialog.exec()
+        if result == QDialog.Accepted:
+            if dialog.phone_radio.isChecked():
+                parameter_index = 2
+            elif dialog.telegram_radio.isChecked():
+                parameter_index = 4
+            else:
+                return
+
+            self.cursor.execute('SELECT * FROM contacts')
+            contacts = self.cursor.fetchall()
+
+            selected_parameters = []
+
+            for contact in contacts:
+                selected_parameters.append(contact[parameter_index])
+
+            options = QFileDialog.Options()
+            file_name, _ = QFileDialog.getSaveFileName(self, "Сохранить параметры", "",
+                                                       "CSV Files (*.csv);;All Files (*)", options=options)
+
+            if file_name:
+                try:
+                    with open(file_name, mode='w', newline='') as csv_file:
+                        writer = csv.writer(csv_file)
+                        for parameter in selected_parameters:
+                            writer.writerow([parameter])
+
+                except Exception as e:
+                    self.show_error_message("Ошибка", str(e))
+
+    def show_error_message(self, title, message):  # окно с ошибками
+        error_dialog = QMessageBox()
+        error_dialog.setIcon(QMessageBox.Critical)
+        error_dialog.setWindowTitle(title)
+        error_dialog.setText(message)
+        error_dialog.exec()
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = ContactsApp()
+    window.show()
+    sys.exit(app.exec_())
